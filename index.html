@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CHANNEL</title>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5/dist/mqtt.min.js"></script>
+<style>
+  :root{
+    --bg:#08080a;
+    --panel:#101013;
+    --panel-2:#16161b;
+    --line:rgba(255,255,255,.07);
+    --line-strong:rgba(255,255,255,.13);
+    --ink:#f3f3f5;
+    --muted:#83838d;
+    --faint:#56565e;
+    --me:#1d1d24;
+    --them:#101015;
+    --signal:#37e08a;
+    --signal-dim:#1c6b46;
+    --danger:#ff5f56;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", "Menlo", monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);
+    -webkit-font-smoothing:antialiased;overflow:hidden;
+    display:flex;align-items:center;justify-content:center;
+  }
+  /* ambient grain / vignette */
+  body::before{
+    content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
+    background:radial-gradient(120% 90% at 50% -10%, rgba(255,255,255,.04), transparent 60%);
+  }
+
+  .app{position:relative;z-index:1;width:100%;height:100%;max-width:560px;display:flex;flex-direction:column}
+
+  /* ---------- LOCK SCREEN ---------- */
+  .lock{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:28px;gap:30px}
+  .badge{display:flex;flex-direction:column;align-items:center;gap:18px}
+  .orb{
+    width:64px;height:64px;border-radius:50%;position:relative;
+    background:radial-gradient(circle at 50% 40%, #1a1a20, #0c0c0f);
+    border:1px solid var(--line-strong);
+    display:grid;place-items:center;
+  }
+  .orb i{width:9px;height:9px;border-radius:50%;background:var(--faint);transition:background .4s, box-shadow .4s}
+  .title{font-family:var(--mono);letter-spacing:.42em;font-size:13px;color:var(--muted);text-indent:.42em;text-transform:uppercase}
+  .sub{font-size:13px;color:var(--faint);text-align:center;max-width:300px;line-height:1.55;margin-top:-8px}
+
+  .form{width:100%;max-width:340px;display:flex;flex-direction:column;gap:12px}
+  .field{display:flex;flex-direction:column;gap:7px}
+  .field label{font-family:var(--mono);font-size:10px;letter-spacing:.22em;color:var(--faint);text-transform:uppercase;padding-left:2px}
+  .field input{
+    width:100%;background:var(--panel);border:1px solid var(--line);border-radius:13px;
+    color:var(--ink);font-family:var(--mono);font-size:15px;padding:15px 16px;outline:none;
+    transition:border-color .18s, background .18s;
+  }
+  .field input::placeholder{color:#3a3a41}
+  .field input:focus{border-color:var(--line-strong);background:var(--panel-2)}
+  .enter{
+    margin-top:6px;width:100%;padding:15px;border-radius:13px;border:1px solid var(--line-strong);
+    background:var(--ink);color:#0a0a0c;font-family:var(--mono);font-weight:600;font-size:13px;
+    letter-spacing:.2em;text-transform:uppercase;cursor:pointer;transition:transform .12s, opacity .18s;
+  }
+  .enter:active{transform:scale(.985)}
+  .enter:disabled{opacity:.4;cursor:default}
+  .note{font-size:11px;color:var(--faint);text-align:center;line-height:1.6;max-width:320px}
+  .note b{color:var(--muted);font-weight:600}
+
+  /* ---------- CHAT ---------- */
+  .chat{flex:1;display:none;flex-direction:column;min-height:0}
+  .chat.on{display:flex}
+  header{
+    display:flex;align-items:center;gap:12px;padding:16px 18px;
+    border-bottom:1px solid var(--line);background:rgba(8,8,10,.7);backdrop-filter:blur(12px);
+  }
+  .sig{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;
+    background:var(--panel);border:1px solid var(--line-strong);flex:none}
+  .sig i{width:7px;height:7px;border-radius:50%;background:var(--faint);transition:background .4s, box-shadow .4s}
+  .live i{background:var(--signal);box-shadow:0 0 0 0 rgba(55,224,138,.5);animation:pulse 2.4s infinite}
+  .connecting i{background:var(--signal-dim);animation:blink 1s infinite}
+  @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(55,224,138,.45)}70%{box-shadow:0 0 0 7px rgba(55,224,138,0)}100%{box-shadow:0 0 0 0 rgba(55,224,138,0)}}
+  @keyframes blink{50%{opacity:.35}}
+  .hmeta{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+  .hname{font-family:var(--mono);font-size:13px;letter-spacing:.06em;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .hstat{font-family:var(--mono);font-size:10px;letter-spacing:.16em;color:var(--faint);text-transform:uppercase}
+  .leave{background:none;border:1px solid var(--line);color:var(--muted);font-family:var(--mono);font-size:10px;
+    letter-spacing:.14em;padding:8px 11px;border-radius:9px;cursor:pointer;text-transform:uppercase;flex:none}
+  .leave:active{background:var(--panel)}
+
+  .stream{flex:1;overflow-y:auto;padding:18px 16px 8px;display:flex;flex-direction:column;gap:9px;scroll-behavior:smooth}
+  .stream::-webkit-scrollbar{width:0}
+  .sysline{align-self:center;font-family:var(--mono);font-size:10px;letter-spacing:.16em;color:var(--faint);
+    text-transform:uppercase;padding:6px 0}
+  .msg{max-width:78%;padding:10px 14px;border-radius:16px;font-size:14.5px;line-height:1.45;
+    word-wrap:break-word;animation:rise .22s ease both}
+  @keyframes rise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+  .msg.them{align-self:flex-start;background:var(--them);border:1px solid var(--line);border-bottom-left-radius:5px}
+  .msg.me{align-self:flex-end;background:var(--me);border:1px solid var(--line-strong);border-bottom-right-radius:5px}
+  .msg .who{font-family:var(--mono);font-size:9.5px;letter-spacing:.14em;color:var(--faint);
+    text-transform:uppercase;margin-bottom:4px}
+  .msg .time{font-family:var(--mono);font-size:9px;color:var(--faint);margin-left:8px;opacity:.7}
+
+  .composer{display:flex;gap:9px;padding:12px 14px;border-top:1px solid var(--line);
+    background:rgba(8,8,10,.7);backdrop-filter:blur(12px);padding-bottom:max(12px,env(safe-area-inset-bottom))}
+  .composer textarea{
+    flex:1;resize:none;background:var(--panel);border:1px solid var(--line);border-radius:14px;
+    color:var(--ink);font-family:var(--sans);font-size:15px;padding:12px 15px;outline:none;
+    max-height:120px;line-height:1.4;transition:border-color .18s;
+  }
+  .composer textarea:focus{border-color:var(--line-strong)}
+  .composer textarea::placeholder{color:#3a3a41}
+  .send{flex:none;width:46px;height:46px;border-radius:14px;border:1px solid var(--line-strong);
+    background:var(--ink);color:#0a0a0c;cursor:pointer;display:grid;place-items:center;transition:transform .12s, opacity .18s}
+  .send:active{transform:scale(.92)}
+  .send:disabled{opacity:.3;cursor:default}
+  .send svg{width:18px;height:18px}
+
+  .err{color:var(--danger);font-family:var(--mono);font-size:11px;letter-spacing:.04em;text-align:center;min-height:14px}
+
+  @media (prefers-reduced-motion: reduce){
+    *{animation:none !important;transition:none !important;scroll-behavior:auto}
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- LOCK -->
+  <section class="lock" id="lock">
+    <div class="badge">
+      <div class="orb"><i></i></div>
+      <div class="title">Channel</div>
+      <div class="sub">Pick a secret code. Anyone who enters the same code lands in the same private room — and only you two can read it.</div>
+    </div>
+    <div class="form">
+      <div class="field">
+        <label for="code">Channel code</label>
+        <input id="code" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="shared secret · keep it strong">
+      </div>
+      <div class="field">
+        <label for="handle">Your handle</label>
+        <input id="handle" type="text" autocomplete="off" maxlength="16" placeholder="optional · e.g. maman">
+      </div>
+      <button class="enter" id="enter">Connect</button>
+      <div class="err" id="lockErr"></div>
+      <div class="note"><b>No accounts. No history kept.</b> Messages live only on the two open screens — close the tab and they're gone.</div>
+    </div>
+  </section>
+
+  <!-- CHAT -->
+  <section class="chat" id="chat">
+    <header>
+      <div class="sig" id="sig"><i></i></div>
+      <div class="hmeta">
+        <div class="hname" id="hname">channel</div>
+        <div class="hstat" id="hstat">connecting…</div>
+      </div>
+      <button class="leave" id="leave">Leave</button>
+    </header>
+    <div class="stream" id="stream"></div>
+    <div class="composer">
+      <textarea id="input" rows="1" placeholder="Message" disabled></textarea>
+      <button class="send" id="send" disabled aria-label="Send">
+        <svg viewBox="0 0 24 24" fill="none"><path d="M5 12h13M12 5l7 7-7 7" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+    </div>
+  </section>
+
+</div>
+
+<script>
+const BROKER = "wss://broker.emqx.io:8084/mqtt"; // free public relay — swap for your own broker later
+const SALT = "channel-app-kdf-v1";
+
+const $ = s => document.querySelector(s);
+const enc = new TextEncoder(), dec = new TextDecoder();
+let client=null, key=null, topic=null, mySid=null, myHandle="", peerOnline=false;
+
+// ---------- crypto ----------
+async function deriveKey(code){
+  const base = await crypto.subtle.importKey("raw", enc.encode(code), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey(
+    {name:"PBKDF2", salt:enc.encode(SALT), iterations:150000, hash:"SHA-256"},
+    base, {name:"AES-GCM", length:256}, false, ["encrypt","decrypt"]);
+}
+async function topicFor(code){
+  const h = await crypto.subtle.digest("SHA-256", enc.encode("topic|"+code));
+  const hex = [...new Uint8Array(h)].map(b=>b.toString(16).padStart(2,"0")).join("");
+  return "ch/"+hex.slice(0,40);
+}
+async function seal(obj){
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({name:"AES-GCM", iv}, key, enc.encode(JSON.stringify(obj)));
+  const buf = new Uint8Array(iv.length + ct.byteLength); buf.set(iv); buf.set(new Uint8Array(ct), iv.length);
+  return btoa(String.fromCharCode(...buf));
+}
+async function open(b64){
+  const buf = Uint8Array.from(atob(b64), c=>c.charCodeAt(0));
+  const iv = buf.slice(0,12), ct = buf.slice(12);
+  const pt = await crypto.subtle.decrypt({name:"AES-GCM", iv}, key, ct);
+  return JSON.parse(dec.decode(pt));
+}
+
+// ---------- ui helpers ----------
+function setStatus(state, text){
+  const sig=$("#sig");
+  sig.classList.remove("live","connecting");
+  if(state) sig.classList.add(state);
+  $("#hstat").textContent = text;
+}
+function sysline(text){
+  const el=document.createElement("div");
+  el.className="sysline"; el.textContent=text;
+  $("#stream").append(el); scroll();
+}
+function bubble(text, mine, who, ts){
+  const el=document.createElement("div");
+  el.className="msg "+(mine?"me":"them");
+  const t=new Date(ts).toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"});
+  el.innerHTML = (!mine && who ? `<div class="who">${escape(who)}</div>` : "")
+    + `${escape(text)}<span class="time">${t}</span>`;
+  $("#stream").append(el); scroll();
+}
+function escape(s){return String(s).replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]))}
+function scroll(){const s=$("#stream"); s.scrollTop=s.scrollHeight}
+
+// ---------- send ----------
+async function publish(obj){
+  if(!client||!client.connected) return;
+  client.publish(topic, await seal(obj), {qos:0});
+}
+async function sendMsg(){
+  const ta=$("#input"); const text=ta.value.trim();
+  if(!text||!client||!client.connected) return;
+  const ts=Date.now();
+  bubble(text, true, myHandle, ts);
+  ta.value=""; ta.style.height="auto"; $("#send").disabled=true;
+  publish({t:"msg", sid:mySid, h:myHandle, x:text, ts});
+}
+
+// ---------- connect ----------
+async function connect(){
+  const code=$("#code").value.trim();
+  if(code.length<4){ $("#lockErr").textContent="Code needs at least 4 characters."; return; }
+  $("#lockErr").textContent=""; $("#enter").disabled=true; $("#enter").textContent="Connecting…";
+
+  myHandle = ($("#handle").value.trim() || "anon").slice(0,16);
+  mySid = Math.random().toString(36).slice(2,10);
+  key = await deriveKey(code);
+  topic = await topicFor(code);
+
+  $("#lock").style.display="none";
+  $("#chat").classList.add("on");
+  $("#hname").textContent = "channel · " + code.slice(0,2) + "•••";
+  setStatus("connecting","connecting…");
+
+  client = mqtt.connect(BROKER, {
+    clientId:"ch_"+mySid, clean:true, reconnectPeriod:2000, connectTimeout:8000,
+  });
+
+  client.on("connect", ()=>{
+    client.subscribe(topic, {qos:0});
+    setStatus(null,"waiting for peer…");
+    $("#input").disabled=false; $("#input").focus();
+    publish({t:"hello", sid:mySid, h:myHandle});
+  });
+
+  client.on("message", async (_t, payload)=>{
+    let m; try{ m = await open(payload.toString()); }catch(e){ return; } // wrong code → can't decrypt → ignore
+    if(m.sid===mySid) return; // our own echo
+    if(m.t==="hello"){
+      if(!peerOnline){ peerOnline=true; setStatus("live", (m.h||"peer")+" online"); sysline("— "+(m.h||"peer")+" joined —"); }
+      publish({t:"hi", sid:mySid, h:myHandle}); // let them know we're here too
+    } else if(m.t==="hi"){
+      if(!peerOnline){ peerOnline=true; setStatus("live", (m.h||"peer")+" online"); }
+    } else if(m.t==="bye"){
+      peerOnline=false; setStatus(null,"peer left"); sysline("— "+(m.h||"peer")+" left —");
+    } else if(m.t==="msg"){
+      if(!peerOnline){ peerOnline=true; setStatus("live", (m.h||"peer")+" online"); }
+      bubble(m.x, false, m.h, m.ts);
+    }
+  });
+
+  client.on("reconnect", ()=> setStatus("connecting","reconnecting…"));
+  client.on("error", ()=> setStatus(null,"connection error"));
+  client.on("close", ()=>{ if(peerOnline){} });
+}
+
+function leave(){
+  try{ publish({t:"bye", sid:mySid, h:myHandle}); }catch(e){}
+  setTimeout(()=>{ try{client&&client.end(true)}catch(e){} location.reload(); }, 120);
+}
+
+// ---------- wiring ----------
+$("#enter").addEventListener("click", connect);
+$("#code").addEventListener("keydown", e=>{ if(e.key==="Enter") $("#handle").focus(); });
+$("#handle").addEventListener("keydown", e=>{ if(e.key==="Enter") connect(); });
+$("#leave").addEventListener("click", leave);
+$("#send").addEventListener("click", sendMsg);
+const input=$("#input");
+input.addEventListener("input", ()=>{
+  input.style.height="auto"; input.style.height=Math.min(input.scrollHeight,120)+"px";
+  $("#send").disabled = !input.value.trim();
+});
+input.addEventListener("keydown", e=>{
+  if(e.key==="Enter" && !e.shiftKey){ e.preventDefault(); sendMsg(); }
+});
+window.addEventListener("beforeunload", ()=>{ try{ if(client&&client.connected){ } }catch(e){} });
+</script>
+</body>
+</html>
